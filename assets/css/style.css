@@ -5,15 +5,15 @@
 
 :root {
     --bg-dark: #070b19;
-    --bg-card: rgba(18, 26, 52, 0.65);
-    --bg-nav: rgba(13, 19, 43, 0.85);
+    --bg-card: rgba(10, 15, 30, 0.42);
+    --bg-nav: rgba(7, 11, 22, 0.55);
     --primary-color: #00f2fe; /* Neon Cyan */
     --secondary-color: #9d4edd; /* Neon Violet */
     --accent-color: #ff007f; /* Neon Pink */
     --text-primary: #f8fafc;
     --text-muted: #94a3b8;
-    --border-color: rgba(0, 242, 254, 0.15);
-    --border-glow: rgba(0, 242, 254, 0.3);
+    --border-color: rgba(255, 255, 255, 0.08);
+    --border-glow: rgba(0, 242, 254, 0.25);
     --success-color: #10b981;
     --danger-color: #ef4444;
     --font-heading: 'Space Grotesk', sans-serif;
@@ -78,13 +78,13 @@ a:hover {
 /* Navbar */
 .navbar {
     background-color: var(--bg-nav);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border-bottom: 1px solid var(--border-color);
     position: sticky;
     top: 0;
     z-index: 1000;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
 }
 
 .nav-container {
@@ -104,10 +104,18 @@ a:hover {
     gap: 0.5rem;
 }
 
-.logo-icon {
-    font-size: 1.5rem;
-    color: var(--primary-color);
-    animation: pulse 2s infinite ease-in-out;
+.logo-img {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid var(--primary-color);
+    box-shadow: 0 0 10px var(--border-glow);
+    transition: transform 0.8s ease-in-out;
+}
+
+.logo-img:hover {
+    transform: rotate(360deg);
 }
 
 .logo-text {
@@ -153,7 +161,9 @@ a:hover {
 .search-form {
     display: flex;
     align-items: center;
-    background: rgba(255, 255, 255, 0.05);
+    background: rgba(255, 255, 255, 0.03);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     border: 1px solid var(--border-color);
     border-radius: 30px;
     padding: 2px;
@@ -267,22 +277,22 @@ a:hover {
 
 .stat-card {
     background: var(--bg-card);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border: 1px solid var(--border-color);
     border-radius: 16px;
     padding: 1.5rem;
     display: flex;
     align-items: center;
     gap: 1.2rem;
-    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.2);
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
     transition: all var(--transition-speed);
 }
 
 .stat-card:hover {
     transform: translateY(-5px);
     border-color: var(--primary-color);
-    box-shadow: 0 10px 25px rgba(0, 242, 254, 0.15);
+    box-shadow: 0 10px 25px rgba(0, 242, 254, 0.25);
 }
 
 .stat-icon {
@@ -332,17 +342,18 @@ a:hover {
 /* General Card Styles */
 .card {
     background: var(--bg-card);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border: 1px solid var(--border-color);
     border-radius: 16px;
-    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.2);
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.35);
     overflow: hidden;
-    transition: border-color var(--transition-speed);
+    transition: border-color var(--transition-speed), box-shadow var(--transition-speed);
 }
 
 .card:hover {
-    border-color: rgba(0, 242, 254, 0.3);
+    border-color: rgba(0, 242, 254, 0.35);
+    box-shadow: 0 8px 32px 0 rgba(0, 242, 254, 0.12);
 }
 
 .card-header {

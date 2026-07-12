@@ -54,7 +54,6 @@ class AyuCoinRPC {
         $response = curl_exec($ch);
         $error = curl_error($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
 
         if ($response === false) {
             throw new RuntimeException("cURL RPC Request Failed: " . $error);
@@ -116,6 +115,9 @@ class AyuCoinRPC {
             'getblock' => $this->mockBlock($params[0] ?? ''),
             'getrawtransaction' => !empty($params[1]) ? $this->mockDecodeRawTransaction($params[0] ?? '') : $this->mockRawTransaction($params[0] ?? ''),
             'decoderawtransaction' => $this->mockDecodeRawTransaction($params[0] ?? ''),
+            'getstakinginfo' => [
+                'netstakeweight' => 453925
+            ],
             default => null
         };
     }

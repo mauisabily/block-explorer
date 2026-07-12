@@ -59,7 +59,7 @@ class BlockchainVisualizer {
 
     async loadData() {
         try {
-            const res = await fetch('api.php?action=blocks&limit=8');
+            const res = await fetch('/api/blocks?limit=8');
             if (res.ok) {
                 const data = await res.json();
                 if (Array.isArray(data) && data.length > 0) {
@@ -121,6 +121,57 @@ class BlockchainVisualizer {
             blockGroup.userData.innerCube = innerCube;
             blockGroup.userData.outerWireframe = outerWireframe;
             blockGroup.userData.originalColor = 0x00f2fe;
+            blockGroup.userData.txCount = parseInt(block.tx_count || 1);
+
+            // Orbiting/Branching transaction particles
+            const txCount = Math.min(blockGroup.userData.txCount, 8); // cap visual satellites to 8
+            const particles = [];
+
+            // Create a sub-group for the branches so we can rotate them independently
+            const branchGroup = new THREE.Group();
+            blockGroup.add(branchGroup);
+            blockGroup.userData.branchGroup = branchGroup;
+
+            for (let i = 0; i < txCount; i++) {
+                // Sphere for the transaction
+                const particleGeom = new THREE.SphereGeometry(0.1, 8, 8);
+                const particleMat = new THREE.MeshPhongMaterial({
+                    color: 0xff00aa, // Neon pink
+                    emissive: 0x440022,
+                    shininess: 100
+                });
+                const sphere = new THREE.Mesh(particleGeom, particleMat);
+
+                // Position in a branching starburst pattern around the block
+                const angle = i * (Math.PI * 2 / txCount);
+                const radius = 1.5; // Distance from block center
+                // Distribute branches in a 3D spherical pattern by adding a Y offset
+                const localX = Math.cos(angle) * radius;
+                const localZ = Math.sin(angle) * radius;
+                const localY = (i % 2 === 0 ? 0.35 : -0.35); // Alternate up/down for branching effect
+
+                sphere.position.set(localX, localY, localZ);
+                branchGroup.add(sphere);
+
+                // Line connecting block center (0,0,0) to transaction sphere
+                const points = [
+                    new THREE.Vector3(0, 0, 0),
+                    new THREE.Vector3(localX, localY, localZ)
+                ];
+                const lineGeom = new THREE.BufferGeometry().setFromPoints(points);
+                const lineMat = new THREE.LineBasicMaterial({
+                    color: 0x9d4edd, // Purple line
+                    transparent: true,
+                    opacity: 0.6,
+                    linewidth: 1
+                });
+                const connectionLine = new THREE.Line(lineGeom, lineMat);
+                branchGroup.add(connectionLine);
+
+                // Save reference for animation (e.g. pulsing)
+                particles.push({ sphere, localX, localY, localZ, baseRadius: radius, phase: Math.random() * Math.PI });
+            }
+            blockGroup.userData.particles = particles;
 
             this.scene.add(blockGroup);
             this.cubes.push(blockGroup);
@@ -171,7 +222,7 @@ class BlockchainVisualizer {
 
     setupEventListeners() {
         window.addEventListener('resize', this.onWindowResize.bind(this));
-        
+
         // Use container for mouse move, but window for raycasting if required
         this.container.addEventListener('mousemove', this.onMouseMove.bind(this));
         this.container.addEventListener('click', this.onClick.bind(this));
@@ -236,6 +287,20 @@ class BlockchainVisualizer {
         this.cubes.forEach((cube) => {
             cube.rotation.x += 0.005;
             cube.rotation.y += 0.008;
+
+            // Rotate the branching group in the opposite direction
+            if (cube.userData.branchGroup) {
+                cube.userData.branchGroup.rotation.y -= 0.01;
+            }
+
+            // Gently pulse the transaction spheres (scale animation)
+            if (cube.userData.particles) {
+                cube.userData.particles.forEach((p) => {
+                    p.phase += 0.04;
+                    const scalePulse = 1.0 + Math.sin(p.phase) * 0.15;
+                    p.sphere.scale.set(scalePulse, scalePulse, scalePulse);
+                });
+            }
         });
 
         // Rotate background star particles
@@ -264,7 +329,7 @@ class BlockchainVisualizer {
                     this.container.style.cursor = 'pointer';
 
                     // Update and show tooltip securely
-                    this.tooltip.textContent = `Blok Ketinggian: #${rootGroup.userData.blockHeight}`;
+                    this.tooltip.textContent = `Blok : #${rootGroup.userData.blockHeight} (${rootGroup.userData.txCount} Transaksi)`;
                     this.tooltip.style.display = 'block';
                 }
             }

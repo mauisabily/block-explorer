@@ -19,9 +19,10 @@ define('DB_PATH', __DIR__ . '/explorer.db');
 define('COIN_NAME', 'AyuCoin');
 define('COIN_SYMBOL', 'AYU');
 define('EXPLORER_NAME', 'AyuCoin Explorer');
+define('TOTAL_SUPPLY', 720000);
 
 // Demo Mode: If true, uses mock database content when daemon is unreachable
-define('DEMO_MODE', true); 
+define('DEMO_MODE', false); 
 
 // Enable detailed error logging (errors will not be output directly to users in production)
 define('DEBUG_MODE', true);

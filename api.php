@@ -9,37 +9,60 @@ require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/rpc.php';
 
-header('Content-Type: application/json');
-header('X-Content-Type-Options: nosniff');
-header('X-Frame-Options: SAMEORIGIN');
+// Only execute if requested as API directly or via routing controller
+$isDirectApi = (basename($_SERVER['SCRIPT_FILENAME']) === 'api.php');
+$isApiRoute = defined('API_EXECUTE');
 
-// CORS headers - restrict to same origin
-header('Access-Control-Allow-Origin: *'); // For local development, change to specific origin in production
+if ($isDirectApi || $isApiRoute) {
+    header('Content-Type: application/json');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: SAMEORIGIN');
+    header('Access-Control-Allow-Origin: *'); // For local development
 
-$action = $_GET['action'] ?? '';
+    try {
+        $db = Database::getConnection();
+    } catch (Exception $e) {
+        echo json_encode(['error' => 'Database connection failed'], JSON_THROW_ON_ERROR);
+        exit;
+    }
 
-try {
-    $db = Database::getConnection();
-} catch (Exception $e) {
-    echo json_encode(['error' => 'Database connection failed'], JSON_THROW_ON_ERROR);
+    // Determine action and parameters from GET or URL path
+    $action = $_GET['action'] ?? '';
+    
+    // Override action using URL path (useful for URL rewrites like /api/stats)
+    $requestUri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    $path = trim($requestUri, '/');
+    $parts = explode('/', $path);
+    if (($parts[0] ?? '') === 'api' && isset($parts[1])) {
+        $action = $parts[1];
+        // Populate parameters based on action
+        if ($action === 'block' && isset($parts[2])) {
+            $_GET['hash_or_height'] = $parts[2];
+        } elseif ($action === 'tx' && isset($parts[2])) {
+            $_GET['txid'] = $parts[2];
+        } elseif ($action === 'address' && isset($parts[2])) {
+            $_GET['address'] = $parts[2];
+        }
+    }
+
+    try {
+        $response = match ($action) {
+            'stats' => getStats($db),
+            'blocks' => getBlocks($db),
+            'block' => getBlockDetails($db),
+            'tx' => getTransactionDetails($db),
+            'address' => getAddressDetails($db),
+            'richlist' => getRichlist($db),
+            default => ['error' => 'Invalid action parameter']
+        };
+        echo json_encode($response, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
+    } catch (Exception $e) {
+        error_log("API Error: " . $e->getMessage());
+        echo json_encode(['error' => 'An error occurred processing your request'], JSON_THROW_ON_ERROR);
+    }
     exit;
 }
 
-try {
-    $response = match ($action) {
-        'stats' => getStats($db),
-        'blocks' => getBlocks($db),
-        'block' => getBlockDetails($db),
-        'tx' => getTransactionDetails($db),
-        'address' => getAddressDetails($db),
-        'richlist' => getRichlist($db),
-        default => ['error' => 'Invalid action parameter']
-    };
-    echo json_encode($response, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
-} catch (Exception $e) {
-    error_log("API Error: " . $e->getMessage());
-    echo json_encode(['error' => 'An error occurred processing your request'], JSON_THROW_ON_ERROR);
-}
 
 /**
  * Fetch general statistics of the blockchain
@@ -75,33 +98,53 @@ function getStats(PDO $db): array {
     $stmtTx = $db->query("SELECT COUNT(*) FROM transactions");
     $txCount = (int)$stmtTx->fetchColumn();
 
-    // Hashrate (Mock / Calculated based on diff or RPC if online)
-    $hashrate = "4.58 MH/s";
+    // Fetch difficulties & network details dynamically from RPC if online
+    $difficultyPow = 0.0;
+    $difficultyPos = 0.0;
+    $netstakeweight = 453925; // Default mock weight
+
     if (!DEMO_MODE) {
         try {
             $rpc = new AyuCoinRPC();
-            $miningInfo = $rpc->call('getmininginfo');
-            if (isset($miningInfo['networkhashps'])) {
-                $hashps = (float)$miningInfo['networkhashps'];
-                if ($hashps > 1000000000) {
-                    $hashrate = round($hashps / 1000000000, 2) . " GH/s";
-                } elseif ($hashps > 1000000) {
-                    $hashrate = round($hashps / 1000000, 2) . " MH/s";
+            
+            // Get difficulties and moneysupply from getinfo
+            $info = $rpc->call('getinfo');
+            if (isset($info['difficulty'])) {
+                if (is_array($info['difficulty'])) {
+                    $difficultyPow = (float)($info['difficulty']['proof-of-work'] ?? 0.0);
+                    $difficultyPos = (float)($info['difficulty']['proof-of-stake'] ?? 0.0);
                 } else {
-                    $hashrate = round($hashps / 1000, 2) . " KH/s";
+                    $difficultyPow = (float)$info['difficulty'];
+                    $difficultyPos = (float)$info['difficulty'];
                 }
             }
+            if (isset($info['moneysupply'])) {
+                $supply = (float)$info['moneysupply'];
+            }
+
+            // Get network stake weight from getstakinginfo
+            $stakingInfo = $rpc->call('getstakinginfo');
+            if (isset($stakingInfo['netstakeweight'])) {
+                $netstakeweight = (int)$stakingInfo['netstakeweight'];
+            }
         } catch (Exception $e) {
-            // Keep default mock hashrate
+            // Keep default mock / DB fallbacks
         }
+    }
+
+    if ($difficultyPow === 0.0 && $difficultyPos === 0.0) {
+        $difficultyPow = (float)$latestBlock['difficulty'];
+        $difficultyPos = (float)$latestBlock['difficulty'];
     }
 
     return [
         'coin' => COIN_NAME,
         'symbol' => COIN_SYMBOL,
         'height' => $height,
-        'difficulty' => (float)$latestBlock['difficulty'],
-        'hashrate' => $hashrate,
+        'difficulty' => $difficultyPos, // default fallback
+        'difficulty_pow' => $difficultyPow,
+        'difficulty_pos' => $difficultyPos,
+        'netstakeweight' => $netstakeweight,
         'supply' => $supply,
         'addresses' => $addressCount,
         'transactions' => $txCount,

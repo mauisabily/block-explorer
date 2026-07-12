@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Poll for block height updates every 15 seconds
         setInterval(async () => {
             try {
-                const response = await fetch('api.php?action=stats');
+                const response = await fetch('/api/stats');
                 if (!response.ok) throw new Error('API request failed');
                 
                 const stats = await response.json();
@@ -51,7 +51,7 @@ async function updateLatestBlocks() {
     if (!tableBody) return;
 
     try {
-        const response = await fetch('api.php?action=blocks&limit=10');
+        const response = await fetch('/api/blocks?limit=10');
         if (!response.ok) return;
 
         const blocks = await response.json();

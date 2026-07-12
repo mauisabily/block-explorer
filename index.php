@@ -20,35 +20,41 @@ function esc(mixed $value): string {
     return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
-// Router & Search Processor
+// URL Rewrite Router
+$requestUri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$path = trim($requestUri, '/');
+$parts = explode('/', $path);
+
+// Route /api/* requests directly to api.php
+if (($parts[0] ?? '') === 'api') {
+    define('API_EXECUTE', true);
+    require_once __DIR__ . '/api.php';
+    exit;
+}
+
+// Search Processor with redirection to clean URLs
 $searchQuery = trim($_GET['q'] ?? '');
 if ($searchQuery !== '') {
-    // Process search input safely
     if (is_numeric($searchQuery)) {
-        // Search by height
-        header("Location: index.php?block=" . (int)$searchQuery);
+        header("Location: /block/" . (int)$searchQuery);
         exit;
     } elseif (preg_match('/^[a-fA-F0-9]{64}$/', $searchQuery)) {
-        // Search by hash (block hash or txid)
         $stmt = $db->prepare("SELECT height FROM blocks WHERE hash = ?");
         $stmt->execute([$searchQuery]);
         if ($stmt->fetch()) {
-            header("Location: index.php?block=" . $searchQuery);
+            header("Location: /block/" . $searchQuery);
             exit;
         }
         
         $stmtTx = $db->prepare("SELECT txid FROM transactions WHERE txid = ?");
         $stmtTx->execute([$searchQuery]);
         if ($stmtTx->fetch()) {
-            header("Location: index.php?tx=" . $searchQuery);
+            header("Location: /tx/" . $searchQuery);
             exit;
         }
-        
-        // Not found hash
         $searchError = "Hash not found in blockchain database.";
     } elseif (preg_match('/^[a-zA-Z0-9]{26,45}$/', $searchQuery)) {
-        // Search by address
-        header("Location: index.php?address=" . $searchQuery);
+        header("Location: /address/" . $searchQuery);
         exit;
     } else {
         $searchError = "Invalid search query format.";
@@ -56,18 +62,38 @@ if ($searchQuery !== '') {
 }
 
 $view = 'dashboard';
-$blockParam = $_GET['block'] ?? null;
-$txParam = $_GET['tx'] ?? null;
-$addrParam = $_GET['address'] ?? null;
-$viewParam = $_GET['view'] ?? null;
+$blockParam = null;
+$txParam = null;
+$addrParam = null;
 
-if ($blockParam !== null) {
+// Determine parameters from URL parts (Clean URLs)
+if (($parts[0] ?? '') === 'block' && isset($parts[1])) {
     $view = 'block';
-} elseif ($txParam !== null) {
+    $blockParam = $parts[1];
+} elseif (($parts[0] ?? '') === 'tx' && isset($parts[1])) {
     $view = 'tx';
-} elseif ($addrParam !== null) {
+    $txParam = $parts[1];
+} elseif (($parts[0] ?? '') === 'address' && isset($parts[1])) {
     $view = 'address';
-} elseif ($viewParam === 'richlist') {
+    $addrParam = $parts[1];
+} elseif (($parts[0] ?? '') === 'richlist') {
+    $view = 'richlist';
+}
+
+// Fallback support for query string parameter routes
+if ($blockParam === null && isset($_GET['block'])) {
+    $view = 'block';
+    $blockParam = $_GET['block'];
+}
+if ($txParam === null && isset($_GET['tx'])) {
+    $view = 'tx';
+    $txParam = $_GET['tx'];
+}
+if ($addrParam === null && isset($_GET['address'])) {
+    $view = 'address';
+    $addrParam = $_GET['address'];
+}
+if ($view === 'dashboard' && ($_GET['view'] ?? '') === 'richlist') {
     $view = 'richlist';
 }
 
@@ -102,29 +128,32 @@ try {
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Outfit:wght@200;300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="assets/css/style.css">
-    <!-- Three.js Library loaded securely with SRI hash -->
+    <link rel="stylesheet" href="/assets/css/style.css">
+    <!-- Three.js Library loaded securely -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" 
-            integrity="sha512-4MU1pfSc70xY7L3nuvHPXLDm52W XuFdBz3H15M3Q5M6eBvY2G5Yd3G0E1Fv5v6" 
             crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 </head>
 <body>
+    <!-- Glassmorphism Background Glow Blobs -->
+    <div class="glass-glow-blob blob-1"></div>
+    <div class="glass-glow-blob blob-2"></div>
+    <div class="glass-glow-blob blob-3"></div>
 
     <!-- Header Navbar -->
     <header class="navbar">
         <div class="nav-container">
-            <a href="index.php" class="brand">
-                <span class="logo-icon">▲</span>
+            <a href="/" class="brand">
+                <img src="https://avatars.githubusercontent.com/u/23132077?v=4" alt="AyuCoin Logo" class="logo-img" width="72">
                 <span class="logo-text"><?= esc(COIN_NAME) ?></span>
                 <span class="logo-sub">EXPLORER</span>
             </a>
             
             <nav class="nav-links">
-                <a href="index.php" class="<?= $view === 'dashboard' ? 'active' : '' ?>">Dashboard</a>
-                <a href="index.php?view=richlist" class="<?= $view === 'richlist' ? 'active' : '' ?>">Richlist</a>
+                <a href="/" class="<?= $view === 'dashboard' ? 'active' : '' ?>">Dashboard</a>
+                <a href="/richlist" class="<?= $view === 'richlist' ? 'active' : '' ?>">Richlist</a>
             </nav>
 
-            <form action="index.php" method="get" class="search-form">
+            <form action="/" method="get" class="search-form">
                 <input type="text" name="q" placeholder="Cari block height, hash, txid, atau address..." required 
                        value="<?= isset($searchError) ? esc($searchQuery) : '' ?>">
                 <button type="submit">Cari</button>
@@ -167,22 +196,30 @@ try {
                     <div class="stat-card">
                         <div class="stat-icon">⚒️</div>
                         <div class="stat-info">
-                            <span class="stat-label">Kesukaran (Diff)</span>
-                            <span class="stat-value"><?= number_format($stats['difficulty'], 5) ?></span>
+                            <span class="stat-label">Kesukaran PoS / PoW</span>
+                            <span class="stat-value" style="font-size: 1.1rem; line-height: 1.3;">
+                                PoS: <?= number_format($stats['difficulty_pos'] ?? 0, 5) ?><br>
+                                PoW: <?= number_format($stats['difficulty_pow'] ?? 0, 5) ?>
+                            </span>
                         </div>
                     </div>
                     <div class="stat-card">
-                        <div class="stat-icon">⚡</div>
+                        <div class="stat-icon">⚖️</div>
                         <div class="stat-info">
-                            <span class="stat-label">Hashrate Rangkaian</span>
-                            <span class="stat-value"><?= esc($stats['hashrate']) ?></span>
+                            <span class="stat-label">Berat Stake Rangkaian</span>
+                            <span class="stat-value"><?= number_format($stats['netstakeweight']) ?></span>
                         </div>
                     </div>
                     <div class="stat-card">
                         <div class="stat-icon">🪙</div>
                         <div class="stat-info">
                             <span class="stat-label">Bekalan Syiling (Supply)</span>
-                            <span class="stat-value"><?= number_format($stats['supply'], 2) ?> <?= esc($stats['symbol']) ?></span>
+                            <span class="stat-value" style="font-size: 1.1rem; line-height: 1.3;">
+                                <?= number_format($stats['supply'], 2) ?> / <?= number_format(TOTAL_SUPPLY) ?><br>
+                                <span style="font-size: 0.9rem; color: var(--primary-color);">
+                                    <?= number_format(($stats['supply'] / TOTAL_SUPPLY) * 100, 2) ?>% Terbit
+                                </span>
+                            </span>
                         </div>
                     </div>
                 </section>
@@ -217,7 +254,7 @@ try {
                                     <?php else:
                                         foreach ($blocks as $b): ?>
                                             <tr>
-                                                <td><a href="index.php?block=<?= $b['height'] ?>" class="btn-link"><?= esc($b['height']) ?></a></td>
+                                                <td><a href="/block/<?= $b['height'] ?>" class="btn-link"><?= esc($b['height']) ?></a></td>
                                                 <td><span class="text-hash" title="<?= esc($b['hash']) ?>"><?= esc(substr($b['hash'], 0, 16)) ?>...</span></td>
                                                 <td><?= date('Y-m-d H:i:s', (int)$b['time']) ?></td>
                                                 <td><?= esc($b['tx_count']) ?></td>
@@ -256,7 +293,7 @@ try {
                                     <?php else:
                                         foreach ($txs as $t): ?>
                                             <tr>
-                                                <td><a href="index.php?tx=<?= esc($t['txid']) ?>" class="btn-link" title="<?= esc($t['txid']) ?>"><?= esc(substr($t['txid'], 0, 16)) ?>...</a></td>
+                                                <td><a href="/tx/<?= esc($t['txid']) ?>" class="btn-link" title="<?= esc($t['txid']) ?>"><?= esc(substr($t['txid'], 0, 16)) ?>...</a></td>
                                                 <td><?= date('Y-m-d H:i:s', (int)$t['time']) ?></td>
                                                 <td><?= number_format($t['total_out'], 4) ?> <?= esc($stats['symbol']) ?></td>
                                                 <td><?= number_format($t['fee'], 6) ?> <?= esc($stats['symbol']) ?></td>
@@ -280,14 +317,22 @@ try {
                 <div class="container warning-box">
                     <h2>Ralat</h2>
                     <p><?= esc($blockDetails['error']) ?></p>
-                    <a href="index.php" class="btn">Kembali ke Dashboard</a>
+                    <a href="/" class="btn">Kembali ke Dashboard</a>
                 </div>
             <?php else: ?>
                 <div class="container">
                     <div class="card detail-card">
                         <div class="card-header">
                             <h2>Maklumat Blok #<?= esc($blockDetails['height']) ?></h2>
-                            <a href="index.php" class="btn btn-outline">Kembali</a>
+                            <div class="block-navigation">
+                                <?php if ($blockDetails['height'] > 0): ?>
+                                    <a href="/block/<?= $blockDetails['height'] - 1 ?>" class="btn btn-outline" style="padding: 0.4rem 0.8rem; font-size: 0.9rem; margin-right: 0.3rem;">◀ Prev</a>
+                                <?php endif; ?>
+                                <?php if ($blockDetails['height'] < $stats['height']): ?>
+                                    <a href="/block/<?= $blockDetails['height'] + 1 ?>" class="btn btn-outline" style="padding: 0.4rem 0.8rem; font-size: 0.9rem; margin-right: 0.8rem;">Next ▶</a>
+                                <?php endif; ?>
+                                <a href="/" class="btn btn-outline" style="padding: 0.4rem 1.2rem; font-size: 0.9rem;">Kembali</a>
+                            </div>
                         </div>
                         
                         <div class="detail-grid">
@@ -335,7 +380,7 @@ try {
                                 <tbody>
                                     <?php foreach ($blockDetails['transactions'] as $tx): ?>
                                         <tr>
-                                            <td><a href="index.php?tx=<?= esc($tx['txid']) ?>" class="btn-link text-hash"><?= esc($tx['txid']) ?></a></td>
+                                            <td><a href="/tx/<?= esc($tx['txid']) ?>" class="btn-link text-hash"><?= esc($tx['txid']) ?></a></td>
                                             <td><?= number_format($tx['total_out'], 4) ?> <?= esc($stats['symbol']) ?></td>
                                             <td><?= number_format($tx['fee'], 6) ?> <?= esc($stats['symbol']) ?></td>
                                         </tr>
@@ -356,14 +401,14 @@ try {
                 <div class="container warning-box">
                     <h2>Ralat</h2>
                     <p><?= esc($txDetails['error']) ?></p>
-                    <a href="index.php" class="btn">Kembali ke Dashboard</a>
+                    <a href="/" class="btn">Kembali ke Dashboard</a>
                 </div>
             <?php else: ?>
                 <div class="container">
                     <div class="card detail-card">
                         <div class="card-header">
                             <h2>Transaksi Maklumat</h2>
-                            <a href="index.php?block=<?= $txDetails['blockheight'] ?>" class="btn btn-outline">Blok #<?= esc($txDetails['blockheight']) ?></a>
+                            <a href="/block/<?= $txDetails['blockheight'] ?>" class="btn btn-outline">Blok #<?= esc($txDetails['blockheight']) ?></a>
                         </div>
                         
                         <div class="detail-grid">
@@ -373,7 +418,7 @@ try {
                             </div>
                             <div class="detail-row">
                                 <span class="detail-label">Ketinggian Blok</span>
-                                <span class="detail-val"><a href="index.php?block=<?= $txDetails['blockheight'] ?>" class="btn-link"><?= esc($txDetails['blockheight']) ?></a></span>
+                                <span class="detail-val"><a href="/block/<?= $txDetails['blockheight'] ?>" class="btn-link"><?= esc($txDetails['blockheight']) ?></a></span>
                             </div>
                             <div class="detail-row">
                                 <span class="detail-label">Masa Rekod</span>
@@ -408,7 +453,7 @@ try {
                                                 <div class="text-hash font-mono text-muted"><?= esc($in['coinbase']) ?></div>
                                             <?php else: ?>
                                                 <div class="io-address">
-                                                    <a href="index.php?address=<?= esc($in['address']) ?>" class="btn-link text-hash"><?= esc($in['address']) ?></a>
+                                                    <a href="/address/<?= esc($in['address']) ?>" class="btn-link text-hash"><?= esc($in['address']) ?></a>
                                                 </div>
                                                 <div class="io-value">
                                                     <?= number_format((float)$in['value'], 4) ?> <?= esc($stats['symbol']) ?>
@@ -431,7 +476,7 @@ try {
                                     <div class="io-item">
                                         <div class="io-address">
                                             <?php if ($out['address']): ?>
-                                                <a href="index.php?address=<?= esc($out['address']) ?>" class="btn-link text-hash"><?= esc($out['address']) ?></a>
+                                                <a href="/address/<?= esc($out['address']) ?>" class="btn-link text-hash"><?= esc($out['address']) ?></a>
                                             <?php else: ?>
                                                 <span class="text-muted">Alamat Tidak Dikenali / Skrip Tersendiri</span>
                                             <?php endif; ?>
@@ -455,20 +500,79 @@ try {
         <?php elseif ($view === 'address'): ?>
             <!-- Address Detail View -->
             <?php
-            $_GET['address'] = $addrParam;
-            $addrDetails = getAddressDetails($db);
+            // Pagination parameters
+            $limit = (int)($_GET['limit'] ?? 10);
+            if (!in_array($limit, [10, 25, 50])) {
+                $limit = 10;
+            }
+            $page = max(1, (int)($_GET['page'] ?? 1));
+            $offset = ($page - 1) * $limit;
+
+            // Get total transaction count for this address
+            $stmtCount = $db->prepare("
+                SELECT COUNT(DISTINCT t.txid) 
+                FROM transactions t
+                INNER JOIN (
+                    SELECT txid FROM vout WHERE address = :address
+                    UNION
+                    SELECT vin.txid FROM vin 
+                    INNER JOIN vout ON vin.prev_txid = vout.txid AND vin.prev_vout = vout.n 
+                    WHERE vout.address = :address
+                ) u ON t.txid = u.txid
+            ");
+            $stmtCount->execute([':address' => $addrParam]);
+            $totalAddressTxs = (int)($stmtCount->fetchColumn() ?? 0);
+
+            $totalPages = max(1, (int)ceil($totalAddressTxs / $limit));
+            $page = min($page, $totalPages);
+            $offset = ($page - 1) * $limit;
+
+            // Fetch Address Stats
+            $stmtAddr = $db->prepare("SELECT * FROM addresses WHERE address = ?");
+            $stmtAddr->execute([$addrParam]);
+            $addrDetails = $stmtAddr->fetch();
+
+            if (!$addrDetails) {
+                $addrDetails = [
+                    'address' => $addrParam,
+                    'balance' => 0.0,
+                    'received' => 0.0,
+                    'sent' => 0.0
+                ];
+            }
+
+            // Fetch Address Transactions using pagination limit and offset
+            $stmtTx = $db->prepare("
+                SELECT DISTINCT t.txid, t.blockheight, t.time, t.total_out 
+                FROM transactions t
+                INNER JOIN (
+                    SELECT txid FROM vout WHERE address = :address
+                    UNION
+                    SELECT vin.txid FROM vin 
+                    INNER JOIN vout ON vin.prev_txid = vout.txid AND vin.prev_vout = vout.n 
+                    WHERE vout.address = :address
+                ) u ON t.txid = u.txid
+                ORDER BY t.time DESC
+                LIMIT :limit OFFSET :offset
+            ");
+            $stmtTx->bindValue(':address', $addrParam);
+            $stmtTx->bindValue(':limit', $limit, PDO::PARAM_INT);
+            $stmtTx->bindValue(':offset', $offset, PDO::PARAM_INT);
+            $stmtTx->execute();
+            $addrTxs = $stmtTx->fetchAll() ?: [];
+            
             if (isset($addrDetails['error'])): ?>
                 <div class="container warning-box">
                     <h2>Ralat</h2>
                     <p><?= esc($addrDetails['error']) ?></p>
-                    <a href="index.php" class="btn">Kembali ke Dashboard</a>
+                    <a href="/" class="btn">Kembali ke Dashboard</a>
                 </div>
             <?php else: ?>
                 <div class="container">
                     <div class="card detail-card">
                         <div class="card-header">
                             <h2>Alamat: <?= esc($addrDetails['address']) ?></h2>
-                            <a href="index.php" class="btn btn-outline">Kembali</a>
+                            <a href="/" class="btn btn-outline">Kembali</a>
                         </div>
                         
                         <div class="detail-grid">
@@ -490,7 +594,35 @@ try {
                     <!-- Address Transaction History -->
                     <div class="card list-card">
                         <div class="card-header">
-                            <h3>Sejarah Transaksi Alamat</h3>
+                            <h3>Sejarah Transaksi Alamat (<?= number_format($totalAddressTxs) ?> Rekod)</h3>
+                            <div class="pagination-controls" style="display: flex; align-items: center; gap: 1rem;">
+                                <!-- Limit Selector -->
+                                <label style="font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.3rem;">Tunjuk:
+                                    <select onchange="location = '/address/<?= esc($addrParam) ?>?limit=' + this.value + '&page=1'" 
+                                            style="background: var(--bg-dark); color: #fff; border: 1px solid var(--border-color); border-radius: 4px; padding: 0.2rem 0.5rem; font-family: var(--font-heading); outline: none; cursor: pointer;">
+                                        <option value="10" <?= $limit === 10 ? 'selected' : '' ?>>10</option>
+                                        <option value="25" <?= $limit === 25 ? 'selected' : '' ?>>25</option>
+                                        <option value="50" <?= $limit === 50 ? 'selected' : '' ?>>50</option>
+                                    </select>
+                                </label>
+
+                                <!-- Page Selector Navigation -->
+                                <div style="display: flex; gap: 0.3rem;">
+                                    <?php if ($page > 1): ?>
+                                        <a href="/address/<?= esc($addrParam) ?>?limit=<?= $limit ?>&page=<?= $page - 1 ?>" class="btn btn-outline" style="padding: 0.2rem 0.6rem; font-size: 0.8rem;">◀</a>
+                                    <?php else: ?>
+                                        <span class="btn btn-outline" style="padding: 0.2rem 0.6rem; font-size: 0.8rem; opacity: 0.4; cursor: not-allowed;">◀</span>
+                                    <?php endif; ?>
+
+                                    <span style="font-size: 0.85rem; color: var(--text-muted); align-self: center; padding: 0 0.2rem;">Halaman <?= $page ?> / <?= $totalPages ?></span>
+
+                                    <?php if ($page < $totalPages): ?>
+                                        <a href="/address/<?= esc($addrParam) ?>?limit=<?= $limit ?>&page=<?= $page + 1 ?>" class="btn btn-outline" style="padding: 0.2rem 0.6rem; font-size: 0.8rem;">▶</a>
+                                    <?php else: ?>
+                                        <span class="btn btn-outline" style="padding: 0.2rem 0.6rem; font-size: 0.8rem; opacity: 0.4; cursor: not-allowed;">▶</span>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
                         </div>
                         <div class="table-wrapper">
                             <table>
@@ -499,21 +631,55 @@ try {
                                         <th>TxID</th>
                                         <th>Tinggi Blok</th>
                                         <th>Masa</th>
-                                        <th>Jumlah Transaksi</th>
+                                        <th>Jenis</th>
+                                        <th>Amaun Bersih (Net)</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <?php if (empty($addrDetails['transactions'])): ?>
+                                    <?php if (empty($addrTxs)): ?>
                                         <tr>
-                                            <td colspan="4" class="text-muted text-center">Tiada transaksi dijumpai untuk alamat ini.</td>
+                                            <td colspan="5" class="text-muted text-center">Tiada transaksi dijumpai untuk alamat ini.</td>
                                         </tr>
                                     <?php else: ?>
-                                        <?php foreach ($addrDetails['transactions'] as $tx): ?>
+                                        <?php foreach ($addrTxs as $tx): 
+                                            // Calculate received in this transaction for this address
+                                            $stmtRecvVal = $db->prepare("SELECT SUM(value) FROM vout WHERE txid = ? AND address = ?");
+                                            $stmtRecvVal->execute([$tx['txid'], $addrDetails['address']]);
+                                            $receivedVal = (float)($stmtRecvVal->fetchColumn() ?? 0.0);
+
+                                            // Calculate sent in this transaction for this address
+                                            $stmtSentVal = $db->prepare("
+                                                SELECT SUM(vout.value) 
+                                                FROM vin 
+                                                INNER JOIN vout ON vin.prev_txid = vout.txid AND vin.prev_vout = vout.n 
+                                                WHERE vin.txid = ? AND vout.address = ?
+                                            ");
+                                            $stmtSentVal->execute([$tx['txid'], $addrDetails['address']]);
+                                            $sentVal = (float)($stmtSentVal->fetchColumn() ?? 0.0);
+
+                                            $netVal = $receivedVal - $sentVal;
+                                            
+                                            if ($netVal > 0.00000001) {
+                                                $badge = '<span class="badge badge-unspent">IN</span>';
+                                                $class = 'text-success';
+                                                $amtText = '+' . number_format($netVal, 4);
+                                            } elseif ($netVal < -0.00000001) {
+                                                $badge = '<span class="badge badge-spent">OUT</span>';
+                                                $class = 'text-danger';
+                                                $amtText = '-' . number_format(abs($netVal), 4);
+                                            } else {
+                                                // Neutral (e.g. transfer to self or no balance net movement)
+                                                $badge = '<span class="badge badge-coinbase">SELF</span>';
+                                                $class = 'text-muted';
+                                                $amtText = '0.0000';
+                                            }
+                                            ?>
                                             <tr>
-                                                <td><a href="index.php?tx=<?= esc($tx['txid']) ?>" class="btn-link text-hash"><?= esc($tx['txid']) ?></a></td>
-                                                <td><a href="index.php?block=<?= $tx['blockheight'] ?>" class="btn-link"><?= esc($tx['blockheight']) ?></a></td>
+                                                <td><a href="/tx/<?= esc($tx['txid']) ?>" class="btn-link text-hash"><?= esc($tx['txid']) ?></a></td>
+                                                <td><a href="/block/<?= $tx['blockheight'] ?>" class="btn-link"><?= esc($tx['blockheight']) ?></a></td>
                                                 <td><?= date('Y-m-d H:i:s', (int)$tx['time']) ?></td>
-                                                <td><?= number_format($tx['total_out'], 4) ?> <?= esc($stats['symbol']) ?></td>
+                                                <td><?= $badge ?></td>
+                                                <td class="<?= $class ?> font-mono"><strong><?= $amtText ?> <?= esc($stats['symbol']) ?></strong></td>
                                             </tr>
                                         <?php endforeach; ?>
                                     <?php endif; ?>
@@ -556,7 +722,7 @@ try {
                                     foreach ($richlist as $row): ?>
                                         <tr>
                                             <td><strong>#<?= $rank++ ?></strong></td>
-                                            <td><a href="index.php?address=<?= esc($row['address']) ?>" class="btn-link text-hash"><?= esc($row['address']) ?></a></td>
+                                            <td><a href="/address/<?= esc($row['address']) ?>" class="btn-link text-hash"><?= esc($row['address']) ?></a></td>
                                             <td class="highlight-val"><?= number_format($row['balance'], 4) ?> <?= esc($stats['symbol']) ?></td>
                                             <td class="text-success"><?= number_format($row['received'], 4) ?> <?= esc($stats['symbol']) ?></td>
                                             <td class="text-danger"><?= number_format($row['sent'], 4) ?> <?= esc($stats['symbol']) ?></td>
@@ -582,8 +748,8 @@ try {
 
     <!-- Three.js Visualizer initialization & interactive scripts -->
     <?php if ($view === 'dashboard'): ?>
-        <script src="assets/js/blockchain-viz.js"></script>
+        <script src="/assets/js/blockchain-viz.js?v=<?= time() ?>"></script>
     <?php endif; ?>
-    <script src="assets/js/explorer.js"></script>
+    <script src="/assets/js/explorer.js?v=<?= time() ?>"></script>
 </body>
 </html>

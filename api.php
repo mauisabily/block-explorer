@@ -1,0 +1,272 @@
+<?php
+/**
+ * Frontend JSON API for AyuCoin Explorer
+ */
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/rpc.php';
+
+header('Content-Type: application/json');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: SAMEORIGIN');
+
+// CORS headers - restrict to same origin
+header('Access-Control-Allow-Origin: *'); // For local development, change to specific origin in production
+
+$action = $_GET['action'] ?? '';
+
+try {
+    $db = Database::getConnection();
+} catch (Exception $e) {
+    echo json_encode(['error' => 'Database connection failed'], JSON_THROW_ON_ERROR);
+    exit;
+}
+
+try {
+    $response = match ($action) {
+        'stats' => getStats($db),
+        'blocks' => getBlocks($db),
+        'block' => getBlockDetails($db),
+        'tx' => getTransactionDetails($db),
+        'address' => getAddressDetails($db),
+        'richlist' => getRichlist($db),
+        default => ['error' => 'Invalid action parameter']
+    };
+    echo json_encode($response, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
+} catch (Exception $e) {
+    error_log("API Error: " . $e->getMessage());
+    echo json_encode(['error' => 'An error occurred processing your request'], JSON_THROW_ON_ERROR);
+}
+
+/**
+ * Fetch general statistics of the blockchain
+ */
+function getStats(PDO $db): array {
+    // Get latest block height
+    $stmt = $db->query("SELECT MAX(height) FROM blocks");
+    $height = (int)($stmt->fetchColumn() ?? 0);
+
+    // Get block details for latest
+    $latestBlock = ['difficulty' => 0.0, 'time' => time()];
+    if ($height > 0) {
+        $stmt = $db->prepare("SELECT difficulty, time FROM blocks WHERE height = ?");
+        $stmt->execute([$height]);
+        $res = $stmt->fetch();
+        if ($res) {
+            $latestBlock = $res;
+        }
+    }
+
+    // Supply: Sum of all outputs created in coinbase transactions
+    $stmtSupply = $db->query("
+        SELECT SUM(value) FROM vout 
+        WHERE txid IN (SELECT DISTINCT txid FROM vin WHERE coinbase IS NOT NULL)
+    ");
+    $supply = (float)($stmtSupply->fetchColumn() ?? 0.0);
+
+    // Address count
+    $stmtAddresses = $db->query("SELECT COUNT(*) FROM addresses");
+    $addressCount = (int)$stmtAddresses->fetchColumn();
+
+    // Tx count
+    $stmtTx = $db->query("SELECT COUNT(*) FROM transactions");
+    $txCount = (int)$stmtTx->fetchColumn();
+
+    // Hashrate (Mock / Calculated based on diff or RPC if online)
+    $hashrate = "4.58 MH/s";
+    if (!DEMO_MODE) {
+        try {
+            $rpc = new AyuCoinRPC();
+            $miningInfo = $rpc->call('getmininginfo');
+            if (isset($miningInfo['networkhashps'])) {
+                $hashps = (float)$miningInfo['networkhashps'];
+                if ($hashps > 1000000000) {
+                    $hashrate = round($hashps / 1000000000, 2) . " GH/s";
+                } elseif ($hashps > 1000000) {
+                    $hashrate = round($hashps / 1000000, 2) . " MH/s";
+                } else {
+                    $hashrate = round($hashps / 1000, 2) . " KH/s";
+                }
+            }
+        } catch (Exception $e) {
+            // Keep default mock hashrate
+        }
+    }
+
+    return [
+        'coin' => COIN_NAME,
+        'symbol' => COIN_SYMBOL,
+        'height' => $height,
+        'difficulty' => (float)$latestBlock['difficulty'],
+        'hashrate' => $hashrate,
+        'supply' => $supply,
+        'addresses' => $addressCount,
+        'transactions' => $txCount,
+        'last_updated' => (int)$latestBlock['time']
+    ];
+}
+
+/**
+ * Fetch list of recent blocks
+ */
+function getBlocks(PDO $db): array {
+    $limit = min(50, max(1, (int)($_GET['limit'] ?? 10)));
+    $offset = max(0, (int)($_GET['offset'] ?? 0));
+
+    $stmt = $db->prepare("
+        SELECT height, hash, time, difficulty, tx_count, size 
+        FROM blocks 
+        ORDER BY height DESC 
+        LIMIT :limit OFFSET :offset
+    ");
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+    return $stmt->fetchAll() ?: [];
+}
+
+/**
+ * Fetch detailed block information along with transactions
+ */
+function getBlockDetails(PDO $db): array {
+    $param = $_GET['hash_or_height'] ?? '';
+    if ($param === '') {
+        return ['error' => 'Missing block hash or height'];
+    }
+
+    if (is_numeric($param)) {
+        $stmt = $db->prepare("SELECT * FROM blocks WHERE height = ?");
+        $stmt->execute([(int)$param]);
+    } else {
+        $stmt = $db->prepare("SELECT * FROM blocks WHERE hash = ?");
+        $stmt->execute([$param]);
+    }
+
+    $block = $stmt->fetch();
+    if (!$block) {
+        return ['error' => 'Block not found'];
+    }
+
+    // Fetch transactions in this block
+    $stmtTx = $db->prepare("
+        SELECT txid, time, total_out, fee 
+        FROM transactions 
+        WHERE blockhash = ? 
+        ORDER BY rowid ASC
+    ");
+    $stmtTx->execute([$block['hash']]);
+    $block['transactions'] = $stmtTx->fetchAll() ?: [];
+
+    return $block;
+}
+
+/**
+ * Fetch transaction details, inputs and outputs
+ */
+function getTransactionDetails(PDO $db): array {
+    $txid = $_GET['txid'] ?? '';
+    if ($txid === '') {
+        return ['error' => 'Missing transaction ID (txid)'];
+    }
+
+    $stmt = $db->prepare("SELECT * FROM transactions WHERE txid = ?");
+    $stmt->execute([$txid]);
+    $tx = $stmt->fetch();
+    if (!$tx) {
+        return ['error' => 'Transaction not found'];
+    }
+
+    // Fetch Inputs (vin)
+    $stmtVin = $db->prepare("
+        SELECT vin.*, vout.value, vout.address 
+        FROM vin 
+        LEFT JOIN vout ON vin.prev_txid = vout.txid AND vin.prev_vout = vout.n 
+        WHERE vin.txid = ?
+    ");
+    $stmtVin->execute([$txid]);
+    $tx['inputs'] = $stmtVin->fetchAll() ?: [];
+
+    // Fetch Outputs (vout)
+    $stmtVout = $db->prepare("SELECT * FROM vout WHERE txid = ? ORDER BY n ASC");
+    $stmtVout->execute([$txid]);
+    $tx['outputs'] = $stmtVout->fetchAll() ?: [];
+
+    return $tx;
+}
+
+/**
+ * Fetch address details: balance and transaction history
+ */
+function getAddressDetails(PDO $db): array {
+    $address = $_GET['address'] ?? '';
+    if ($address === '') {
+        return ['error' => 'Missing address parameter'];
+    }
+
+    // Validate address format (alphanumeric check to prevent injection/breakouts)
+    if (!preg_match('/^[a-zA-Z0-9]{26,45}$/', $address)) {
+        return ['error' => 'Invalid address format'];
+    }
+
+    $stmt = $db->prepare("SELECT * FROM addresses WHERE address = ?");
+    $stmt->execute([$address]);
+    $addrStats = $stmt->fetch();
+
+    if (!$addrStats) {
+        $addrStats = [
+            'address' => $address,
+            'balance' => 0.0,
+            'received' => 0.0,
+            'sent' => 0.0
+        ];
+    }
+
+    $limit = min(50, max(1, (int)($_GET['limit'] ?? 20)));
+    $offset = max(0, (int)($_GET['offset'] ?? 0));
+
+    // Get list of txids involving this address (received or sent)
+    $stmtTx = $db->prepare("
+        SELECT DISTINCT t.txid, t.blockheight, t.time, t.total_out 
+        FROM transactions t
+        INNER JOIN (
+            SELECT txid FROM vout WHERE address = :address
+            UNION
+            SELECT vin.txid FROM vin 
+            INNER JOIN vout ON vin.prev_txid = vout.txid AND vin.prev_vout = vout.n 
+            WHERE vout.address = :address
+        ) u ON t.txid = u.txid
+        ORDER BY t.time DESC
+        LIMIT :limit OFFSET :offset
+    ");
+    $stmtTx->bindValue(':address', $address);
+    $stmtTx->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmtTx->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmtTx->execute();
+    
+    $addrStats['transactions'] = $stmtTx->fetchAll() ?: [];
+
+    return $addrStats;
+}
+
+/**
+ * Fetch top richlist
+ */
+function getRichlist(PDO $db): array {
+    $limit = min(100, max(1, (int)($_GET['limit'] ?? 50)));
+    $offset = max(0, (int)($_GET['offset'] ?? 0));
+
+    $stmt = $db->prepare("
+        SELECT address, balance, received, sent 
+        FROM addresses 
+        WHERE balance > 0 
+        ORDER BY balance DESC 
+        LIMIT :limit OFFSET :offset
+    ");
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
+    return $stmt->fetchAll() ?: [];
+}

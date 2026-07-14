@@ -22,7 +22,7 @@ class BlockchainVisualizer {
         this.setupScene();
         await this.loadData();
         this.createBlockchain();
-        this.addStars();
+        this.createConstellation();
         this.setupEventListeners();
         this.animate();
     }
@@ -76,7 +76,7 @@ class BlockchainVisualizer {
         this.blocks = Array.from({ length: 8 }, (_, i) => ({
             height: 100 + i,
             hash: '0000000000000000000000000000000000000000000' + i,
-            tx_count: i * 2 + 1
+            tx_count: i + 1
         }));
     }
 
@@ -197,27 +197,59 @@ class BlockchainVisualizer {
         });
     }
 
-    addStars() {
-        const starCount = 300;
-        const geom = new THREE.BufferGeometry();
-        const positions = new Float32Array(starCount * 3);
-
-        for (let i = 0; i < starCount * 3; i += 3) {
-            positions[i] = (Math.random() - 0.5) * 50;
-            positions[i + 1] = (Math.random() - 0.5) * 30;
-            positions[i + 2] = (Math.random() - 0.5) * 30 - 10;
+    createConstellation() {
+        const nodeCount = 80;
+        this.nodes = [];
+        
+        // Generate random nodes
+        for (let i = 0; i < nodeCount; i++) {
+            this.nodes.push({
+                position: new THREE.Vector3(
+                    (Math.random() - 0.5) * 35,
+                    (Math.random() - 0.5) * 20,
+                    (Math.random() - 0.5) * 20 - 5
+                ),
+                velocity: new THREE.Vector3(
+                    (Math.random() - 0.5) * 0.015,
+                    (Math.random() - 0.5) * 0.015,
+                    (Math.random() - 0.5) * 0.015
+                )
+            });
         }
 
-        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        const mat = new THREE.PointsMaterial({
-            color: 0xffffff,
-            size: 0.08,
-            transparent: true,
-            opacity: 0.7
+        // 1. Points geometry for rendering the node spheres
+        const pointGeom = new THREE.BufferGeometry();
+        const positions = new Float32Array(nodeCount * 3);
+        this.nodes.forEach((node, idx) => {
+            positions[idx * 3] = node.position.x;
+            positions[idx * 3 + 1] = node.position.y;
+            positions[idx * 3 + 2] = node.position.z;
         });
-        const stars = new THREE.Points(geom, mat);
-        this.scene.add(stars);
-        this.stars = stars;
+        pointGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        
+        const pointMat = new THREE.PointsMaterial({
+            color: 0x00f2fe,
+            size: 0.15,
+            transparent: true,
+            opacity: 0.5
+        });
+        this.nodePoints = new THREE.Points(pointGeom, pointMat);
+        this.scene.add(this.nodePoints);
+
+        // 2. LineSegments for the connections (spiderweb)
+        const maxLines = 300;
+        const lineGeom = new THREE.BufferGeometry();
+        this.linePositions = new Float32Array(maxLines * 2 * 3); // 2 points per line, 3 coords per point
+        lineGeom.setAttribute('position', new THREE.BufferAttribute(this.linePositions, 3));
+        
+        const lineMat = new THREE.LineBasicMaterial({
+            color: 0x00f2fe,
+            transparent: true,
+            opacity: 0.12,
+            linewidth: 1
+        });
+        this.connections = new THREE.LineSegments(lineGeom, lineMat);
+        this.scene.add(this.connections);
     }
 
     setupEventListeners() {
@@ -303,9 +335,50 @@ class BlockchainVisualizer {
             }
         });
 
-        // Rotate background star particles
-        if (this.stars) {
-            this.stars.rotation.y += 0.0003;
+        // Update constellation nodes & spiderweb connections
+        if (this.nodes) {
+            const positions = this.nodePoints.geometry.attributes.position.array;
+            
+            // Update node positions
+            this.nodes.forEach((node, idx) => {
+                node.position.add(node.velocity);
+                
+                // Boundary check (wrap around/bounce)
+                if (Math.abs(node.position.x) > 18) node.velocity.x *= -1;
+                if (Math.abs(node.position.y) > 10) node.velocity.y *= -1;
+                if (Math.abs(node.position.z + 5) > 10) node.velocity.z *= -1;
+
+                positions[idx * 3] = node.position.x;
+                positions[idx * 3 + 1] = node.position.y;
+                positions[idx * 3 + 2] = node.position.z;
+            });
+            this.nodePoints.geometry.attributes.position.needsUpdate = true;
+
+            // Build spiderweb connections dynamically based on distance
+            let lineIdx = 0;
+            const lineArray = this.connections.geometry.attributes.position.array;
+            const maxDist = 4.2;
+
+            for (let i = 0; i < this.nodes.length; i++) {
+                for (let j = i + 1; j < this.nodes.length; j++) {
+                    const dist = this.nodes[i].position.distanceTo(this.nodes[j].position);
+                    if (dist < maxDist && lineIdx < lineArray.length - 6) {
+                        lineArray[lineIdx++] = this.nodes[i].position.x;
+                        lineArray[lineIdx++] = this.nodes[i].position.y;
+                        lineArray[lineIdx++] = this.nodes[i].position.z;
+                        
+                        lineArray[lineIdx++] = this.nodes[j].position.x;
+                        lineArray[lineIdx++] = this.nodes[j].position.y;
+                        lineArray[lineIdx++] = this.nodes[j].position.z;
+                    }
+                }
+            }
+            
+            // Clear the rest of the buffer
+            while (lineIdx < lineArray.length) {
+                lineArray[lineIdx++] = 0;
+            }
+            this.connections.geometry.attributes.position.needsUpdate = true;
         }
 
         // Raycasting for hover highlights

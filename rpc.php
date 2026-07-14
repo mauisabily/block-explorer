@@ -27,6 +27,10 @@ class AyuCoinRPC {
      * @throws RuntimeException
      */
     public function call(string $method, array $params = []): mixed {
+        if (class_exists('RedisCache') && RedisCache::get('ayu_rpc_offline') !== null) {
+            throw new RuntimeException("RPC Daemon is offline (cached status).");
+        }
+
         if (DEMO_MODE) {
             return $this->getMockData($method, $params);
         }
@@ -48,14 +52,17 @@ class AyuCoinRPC {
         curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
         curl_setopt($ch, CURLOPT_USERPWD, "{$this->username}:{$this->password}");
         curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
 
         $response = curl_exec($ch);
         $error = curl_error($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 
         if ($response === false) {
+            if (class_exists('RedisCache')) {
+                RedisCache::set('ayu_rpc_offline', '1', 60);
+            }
             throw new RuntimeException("cURL RPC Request Failed: " . $error);
         }
 

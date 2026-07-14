@@ -16,6 +16,7 @@ require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/rpc.php';
 
+
 try {
     $db = Database::getConnection();
     $rpc = new AyuCoinRPC();
@@ -25,7 +26,7 @@ try {
 }
 
 // Get current sync height from DB
-$stmt = $db->prepare("SELECT value FROM settings WHERE key = 'sync_height'");
+$stmt = $db->prepare("SELECT `value` FROM settings WHERE `key` = 'sync_height'");
 $stmt->execute();
 $syncHeight = (int)($stmt->fetchColumn() ?? -1);
 
@@ -33,18 +34,20 @@ echo "Starting Sync. Current local height: $syncHeight\n";
 
 try {
     // Get current network block count
-    $networkHeight = (int)$rpc->call('getblockcount');
-    echo "Current Network block height: $networkHeight\n";
-
-    if ($syncHeight >= $networkHeight) {
-        echo "Already synchronized. Local: $syncHeight, Network: $networkHeight\n";
-        exit(0);
+    try {
+        $networkHeight = (int)$rpc->call('getblockcount');
+        echo "Current Network block height: $networkHeight\n";
+    } catch (Exception $rpcEx) {
+        $networkHeight = $syncHeight;
+        echo "RPC daemon is currently offline. Skipping block synchronization. Error: " . $rpcEx->getMessage() . "\n";
     }
 
-    // Limit chunk of blocks per execution to prevent timeouts/memory issues
-    $batchLimit = 100;
-    $startBlock = $syncHeight + 1;
-    $endBlock = min($networkHeight, $startBlock + $batchLimit - 1);
+    $endBlock = $syncHeight;
+    if ($syncHeight < $networkHeight) {
+        // Limit chunk of blocks per execution to prevent timeouts/memory issues
+        $batchLimit = 100;
+        $startBlock = $syncHeight + 1;
+        $endBlock = min($networkHeight, $startBlock + $batchLimit - 1);
 
     echo "Syncing blocks $startBlock to $endBlock...\n";
 
@@ -62,7 +65,7 @@ try {
         }
 
         // Insert Block
-        $stmt = $db->prepare("INSERT OR REPLACE INTO blocks (height, hash, time, difficulty, tx_count, size) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmt = $db->prepare("REPLACE INTO blocks (height, hash, time, difficulty, tx_count, size) VALUES (?, ?, ?, ?, ?, ?)");
         $stmt->execute([
             $block['height'],
             $block['hash'],
@@ -154,8 +157,7 @@ try {
                                 $stmtAddrUpdate = $db->prepare("
                                     INSERT INTO addresses (address, balance, sent) 
                                     VALUES (?, 0.0, 0.0) 
-                                    ON CONFLICT(address) 
-                                    DO UPDATE SET balance = balance - ?, sent = sent + ?
+                                    ON DUPLICATE KEY UPDATE balance = balance - ?, sent = sent + ?
                                 ");
                                 $stmtAddrUpdate->execute([$addr, $val, $val]);
                             }
@@ -183,7 +185,7 @@ try {
             }
 
             // Insert Transaction record
-            $stmtTx = $db->prepare("INSERT OR REPLACE INTO transactions (txid, blockhash, blockheight, time, total_out, fee) VALUES (?, ?, ?, ?, ?, ?)");
+            $stmtTx = $db->prepare("REPLACE INTO transactions (txid, blockhash, blockheight, time, total_out, fee) VALUES (?, ?, ?, ?, ?, ?)");
             $stmtTx->execute([
                 $txid,
                 $block['hash'],
@@ -205,12 +207,11 @@ try {
             }
 
             // Save Outputs (vout) & Update Recipient Balances
-            $stmtVout = $db->prepare("INSERT OR REPLACE INTO vout (txid, n, value, address, spent_txid) VALUES (?, ?, ?, ?, NULL)");
+            $stmtVout = $db->prepare("REPLACE INTO vout (txid, n, value, address, spent_txid) VALUES (?, ?, ?, ?, NULL)");
             $stmtAddrReceived = $db->prepare("
                 INSERT INTO addresses (address, balance, received) 
                 VALUES (?, ?, ?) 
-                ON CONFLICT(address) 
-                DO UPDATE SET balance = balance + ?, received = received + ?
+                ON DUPLICATE KEY UPDATE balance = balance + ?, received = received + ?
             ");
             
             foreach ($outputsData as $output) {
@@ -234,14 +235,24 @@ try {
         }
 
         // Update Sync Height
-        $stmtSync = $db->prepare("UPDATE settings SET value = ? WHERE key = 'sync_height'");
+        $stmtSync = $db->prepare("UPDATE settings SET `value` = ? WHERE `key` = 'sync_height'");
         $stmtSync->execute([$height]);
 
         $db->commit();
         echo "Successfully indexed block $height / $networkHeight\n";
     }
 
-    echo "Sync Batch Completed. Current local height: $endBlock\n";
+        echo "Sync Batch Completed. Current local height: $endBlock\n";
+        
+        // Increment cache version on successful sync so all caches are invalidated
+        $v = RedisCache::get('ayu_cache_version');
+        $nextV = $v !== null ? (int)$v + 1 : 1;
+        RedisCache::set('ayu_cache_version', (string)$nextV);
+    } else {
+        echo "Already synchronized. Local: $syncHeight, Network: $networkHeight\n";
+    }
+
+
 } catch (Exception $e) {
     if (isset($db) && $db->inTransaction()) {
         $db->rollBack();

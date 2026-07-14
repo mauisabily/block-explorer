@@ -5,10 +5,11 @@
 
 document.addEventListener('DOMContentLoaded', () => {
     // Live update statistics on dashboard view
-    const heightEl = document.getElementById('stat-height');
+    const connEl = document.getElementById('stat-connections');
+    let lastHeight = null;
     
-    if (heightEl) {
-        // Poll for block height updates every 15 seconds
+    if (connEl) {
+        // Poll for updates every 15 seconds
         setInterval(async () => {
             try {
                 const response = await fetch('/api/stats');
@@ -17,18 +18,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 const stats = await response.json();
                 
                 // Safe DOM update using textContent to prevent XSS
-                if (stats.height !== undefined && heightEl.textContent !== String(stats.height)) {
-                    heightEl.textContent = String(stats.height);
+                if (stats.connections !== undefined && connEl.textContent !== String(stats.connections)) {
+                    connEl.textContent = String(stats.connections);
                     
                     // Trigger a brief glow animation on the text
-                    heightEl.style.textShadow = '0 0 15px #00f2fe';
-                    heightEl.style.color = '#00f2fe';
+                    connEl.style.textShadow = '0 0 15px #00f2fe';
+                    connEl.style.color = '#00f2fe';
                     setTimeout(() => {
-                        heightEl.style.textShadow = 'none';
-                        heightEl.style.color = '';
+                        connEl.style.textShadow = 'none';
+                        connEl.style.color = '';
                     }, 2000);
-                    
-                    // Fetch and update blocks table if on dashboard
+                }
+
+                // Fetch and update blocks table if height changed
+                if (stats.height !== undefined && stats.height !== lastHeight) {
+                    lastHeight = stats.height;
                     updateLatestBlocks();
                 }
             } catch (err) {
